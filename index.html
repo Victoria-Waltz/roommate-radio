@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Roommate Radio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Bebas+Neue&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="hero">
+        <p class="eyebrow">Multiplayer Music Party Game</p>
+        <h1>Roommate Radio</h1>
+        <p class="hero-copy">
+          Create a room, choose a genre, and run live music rounds where everyone races to name the song.
+        </p>
+      </header>
+
+      <main id="app"></main>
+    </div>
+
+    <template id="landing-template">
+      <section class="landing-grid">
+        <article class="panel setup-panel">
+          <div class="panel-heading">
+            <h2>Host A Game</h2>
+            <span class="pill">Live room</span>
+          </div>
+
+          <form id="create-room-form" class="stack-form">
+            <label>
+              Your host name
+              <input name="hostName" type="text" maxlength="20" placeholder="DJ Nova" required />
+            </label>
+
+            <label>
+              Music genre
+              <select name="genre"></select>
+            </label>
+
+            <label>
+              Rounds
+              <input name="roundCount" type="range" min="3" max="10" value="5" />
+              <span data-field="roundCountValue">5 rounds</span>
+            </label>
+
+            <label>
+              Seconds per round
+              <input name="roundTime" type="range" min="8" max="25" value="15" />
+              <span data-field="roundTimeValue">15 seconds</span>
+            </label>
+
+            <button type="submit" class="primary-button">Create Room</button>
+          </form>
+        </article>
+
+        <article class="panel setup-panel">
+          <div class="panel-heading">
+            <h2>Join A Game</h2>
+            <span class="pill alt">Phone friendly</span>
+          </div>
+
+          <form id="join-room-form" class="stack-form">
+            <label>
+              Room code
+              <input name="roomCode" type="text" maxlength="6" placeholder="AB12CD" required />
+            </label>
+
+            <label>
+              Player name
+              <input name="playerName" type="text" maxlength="20" placeholder="Alex" required />
+            </label>
+
+            <button type="submit" class="secondary-button">Join Room</button>
+          </form>
+
+          <div class="info-card">
+            <h3>How this version works</h3>
+            <p>The host creates a room and shares the code. Everyone opens the same site, joins the room, and guesses in sync.</p>
+          </div>
+        </article>
+      </section>
+    </template>
+
+    <template id="dashboard-template">
+      <section class="game-layout">
+        <article class="panel sidebar-panel">
+          <div class="panel-heading">
+            <h2 id="role-label">Room</h2>
+            <span id="room-code-pill" class="pill">----</span>
+          </div>
+
+          <div class="info-card">
+            <span class="mini-label">Genre</span>
+            <strong id="sidebar-genre">-</strong>
+          </div>
+
+          <div class="info-card">
+            <span class="mini-label">Players</span>
+            <strong id="sidebar-player-count">0</strong>
+          </div>
+
+          <div class="player-list-block">
+            <div class="player-list-header">
+              <h3>Leaderboard</h3>
+              <span id="phase-pill" class="pill alt">Lobby</span>
+            </div>
+            <div id="leaderboard" class="leaderboard"></div>
+          </div>
+
+          <div id="host-controls" class="host-controls hidden">
+            <button id="start-game-button" class="primary-button">Start Game</button>
+            <button id="next-round-button" class="secondary-button">Next Round</button>
+          </div>
+
+          <button id="leave-room-button" class="ghost-button">Leave room</button>
+        </article>
+
+        <article class="panel stage-panel">
+          <div class="status-grid">
+            <article class="status-card">
+              <span>Round</span>
+              <strong id="round-label">0 / 0</strong>
+            </article>
+            <article class="status-card">
+              <span>Timer</span>
+              <strong id="timer-label">--</strong>
+            </article>
+            <article class="status-card">
+              <span>Your score</span>
+              <strong id="score-label">0</strong>
+            </article>
+            <article class="status-card">
+              <span>Status</span>
+              <strong id="status-label">Lobby</strong>
+            </article>
+          </div>
+
+          <div class="playback-card">
+            <div>
+              <p class="eyebrow">Now Playing</p>
+              <h2 id="prompt-title">Waiting for the room to start.</h2>
+              <p id="prompt-copy">The host can begin once players have joined.</p>
+            </div>
+            <audio id="preview-player" controls preload="none"></audio>
+          </div>
+
+          <div id="answers" class="answers-grid"></div>
+
+          <div id="feedback" class="feedback-card">Welcome to Beat Blitz.</div>
+        </article>
+      </section>
+    </template>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
