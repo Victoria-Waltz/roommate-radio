@@ -165,21 +165,7 @@ function paintDashboard() {
   const me = roomState.players.find((player) => player.id === state.session.playerId);
   scoreLabel.textContent = me ? String(me.score) : state.session.role === "host" ? "-" : "0";
 
-  leaderboard.innerHTML = roomState.players.length
-    ? roomState.players
-        .map(
-          (player, index) => `
-            <div class="leaderboard-item">
-              <div>
-                <strong>${index + 1}. ${player.name}</strong>
-                <span>${player.hasAnswered ? "Locked in" : "Waiting"}</span>
-              </div>
-              <strong>${player.score}</strong>
-            </div>
-          `
-        )
-        .join("")
-    : `<div class="leaderboard-item"><span>No players yet</span><strong>0</strong></div>`;
+  leaderboard.innerHTML = renderSidebarLeaderboard(roomState);
 
   if (roomState.question?.previewUrl) {
     if (previewPlayer.src !== roomState.question.previewUrl) {
@@ -272,6 +258,7 @@ function renderEndgame(container, roomState) {
   container.classList.toggle("hidden", !isFinished);
 
   if (!isFinished) {
+    clearEndgameView();
     return;
   }
 
@@ -383,6 +370,66 @@ function renderEndgame(container, roomState) {
     });
     document.querySelector("#play-again-button").addEventListener("click", handleRestartGame);
     document.querySelector("#start-new-game-button").addEventListener("click", leaveRoom);
+  }
+}
+
+function renderSidebarLeaderboard(roomState) {
+  if (!roomState.players.length) {
+    return `<div class="leaderboard-item"><span>No players yet</span><strong>0</strong></div>`;
+  }
+
+  if (roomState.phase === "lobby") {
+    return roomState.players
+      .map(
+        (player) => `
+          <div class="leaderboard-item">
+            <div>
+              <strong>${player.name}</strong>
+              <span>Ready for the next game</span>
+            </div>
+            <strong>0</strong>
+          </div>
+        `
+      )
+      .join("");
+  }
+
+  return roomState.players
+    .map(
+      (player, index) => `
+        <div class="leaderboard-item">
+          <div>
+            <strong>${index + 1}. ${player.name}</strong>
+            <span>${player.hasAnswered ? "Locked in" : "Waiting"}</span>
+          </div>
+          <strong>${player.score}</strong>
+        </div>
+      `
+    )
+    .join("");
+}
+
+function clearEndgameView() {
+  const celebrationBanner = document.querySelector("#celebration-banner");
+  const podium = document.querySelector("#podium");
+  const myResults = document.querySelector("#my-results");
+  const fullLeaderboard = document.querySelector("#full-leaderboard");
+  const postGameActions = document.querySelector("#post-game-actions");
+
+  if (celebrationBanner) {
+    celebrationBanner.innerHTML = "";
+  }
+  if (podium) {
+    podium.innerHTML = "";
+  }
+  if (myResults) {
+    myResults.innerHTML = "";
+  }
+  if (fullLeaderboard) {
+    fullLeaderboard.innerHTML = "";
+  }
+  if (postGameActions) {
+    postGameActions.innerHTML = "";
   }
 }
 

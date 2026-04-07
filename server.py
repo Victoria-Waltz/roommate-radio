@@ -267,7 +267,10 @@ def find_room(room_code):
 
 
 def public_players(room, current_player_id=None):
-    rankings = sorted(room["players"], key=lambda player: player["score"], reverse=True)
+    if room["phase"] == "lobby":
+        rankings = list(room["players"])
+    else:
+        rankings = sorted(room["players"], key=lambda player: player["score"], reverse=True)
     current_answers = room["answersByRound"].get(room["currentRoundIndex"], {})
 
     players = []
@@ -331,11 +334,15 @@ def serialize_room(room, current_player_id):
     selected_answer = answers.get(current_player_id)
     players = public_players(room, current_player_id=current_player_id)
     my_player = next((player for player in players if player["id"] == current_player_id), None)
-    my_rank = next(
-        (index + 1 for index, player in enumerate(players) if player["id"] == current_player_id),
-        None,
-    )
-    winner = players[0] if players else None
+    my_rank = None
+    winner = None
+
+    if room["phase"] != "lobby":
+        my_rank = next(
+            (index + 1 for index, player in enumerate(players) if player["id"] == current_player_id),
+            None,
+        )
+        winner = players[0] if players and room["phase"] == "finished" else None
 
     payload = {
         "roomCode": room["roomCode"],
