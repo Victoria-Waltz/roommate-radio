@@ -230,6 +230,9 @@ def create_room(host_name, genre_term, round_count, round_time, prepared_questio
         "id": host_id,
         "name": clean_name(host_name, "Host"),
         "score": 0,
+        "correctAnswers": 0,
+        "currentStreak": 0,
+        "bestStreak": 0,
         "isHost": True,
         "authToken": host_token,
     }
@@ -240,6 +243,7 @@ def create_room(host_name, genre_term, round_count, round_time, prepared_questio
         "genreTerm": genre["term"],
         "roundCount": round_count,
         "roundTime": round_time,
+        "gameInstanceId": uuid.uuid4().hex,
         "questions": questions,
         "currentRoundIndex": -1,
         "phase": "lobby",
@@ -276,6 +280,9 @@ def public_players(room, current_player_id=None):
                 "id": player["id"],
                 "name": player["name"],
                 "score": player["score"],
+                "correctAnswers": player["correctAnswers"],
+                "currentStreak": player["currentStreak"],
+                "bestStreak": player["bestStreak"],
                 "hasAnswered": player["id"] in current_answers,
                 "isCurrentPlayer": player["id"] == current_player_id,
             }
@@ -322,17 +329,32 @@ def serialize_room(room, current_player_id):
     question = current_question(room)
     answers = room["answersByRound"].get(room["currentRoundIndex"], {})
     selected_answer = answers.get(current_player_id)
+    players = public_players(room, current_player_id=current_player_id)
+    my_player = next((player for player in players if player["id"] == current_player_id), None)
+    my_rank = next(
+        (index + 1 for index, player in enumerate(players) if player["id"] == current_player_id),
+        None,
+    )
+    winner = players[0] if players else None
 
     payload = {
         "roomCode": room["roomCode"],
         "genreLabel": room["genreLabel"],
+        "gameInstanceId": room["gameInstanceId"],
         "phase": room["phase"],
         "totalRounds": room["roundCount"],
         "currentRoundNumber": max(room["currentRoundIndex"] + 1, 0),
-        "players": public_players(room, current_player_id=current_player_id),
+        "players": players,
         "answeredCount": answered_count(room),
         "secondsRemaining": 0,
         "myAnswerId": selected_answer,
+        "myRank": my_rank,
+        "myStats": {
+            "score": my_player["score"] if my_player else None,
+            "correctAnswers": my_player["correctAnswers"] if my_player else None,
+            "bestStreak": my_player["bestStreak"] if my_player else None,
+        },
+        "winner": winner,
         "question": None,
         "correctAnswerId": None,
         "correctAnswerTitle": None,
@@ -406,12 +428,17 @@ def submit_answer(room, player_id, answer_id):
         raise ValueError("You already locked in an answer.")
 
     answer_map[player_id] = answer_id
+    player = next(entry for entry in room["players"] if entry["id"] == player_id)
 
     if answer_id == question["correctAnswerId"]:
         remaining = max(0, room["roundEndsAt"] - now_seconds())
         earned = 200 + int(remaining * 25)
-        player = next(entry for entry in room["players"] if entry["id"] == player_id)
         player["score"] += earned
+        player["correctAnswers"] += 1
+        player["currentStreak"] += 1
+        player["bestStreak"] = max(player["bestStreak"], player["currentStreak"])
+    else:
+        player["currentStreak"] = 0
 
     room["updatedAt"] = now_seconds()
     advance_room_if_needed(room)
@@ -450,6 +477,9 @@ def join_room(room, player_name):
         "id": player_id,
         "name": clean_player_name,
         "score": 0,
+        "correctAnswers": 0,
+        "currentStreak": 0,
+        "bestStreak": 0,
         "isHost": False,
         "authToken": auth_token,
     }
@@ -457,6 +487,32 @@ def join_room(room, player_name):
     room["players"].append(player)
     room["updatedAt"] = now_seconds()
     return player
+
+
+def restart_room(room):
+    existing_questions = json.loads(json.dumps(room["questions"]))
+
+    try:
+        tracks = fetch_tracks(room["genreTerm"])
+        if len(tracks) < room["roundCount"] * 4:
+            raise ValueError("Not enough preview-ready tracks were returned for that genre.")
+        room["questions"] = build_questions(tracks, room["roundCount"])
+    except (ValueError, urllib.error.URLError):
+        room["questions"] = shuffle(existing_questions)
+
+    room["gameInstanceId"] = uuid.uuid4().hex
+    room["currentRoundIndex"] = -1
+    room["phase"] = "lobby"
+    room["roundEndsAt"] = None
+    room["revealedAt"] = None
+    room["answersByRound"] = {}
+    room["updatedAt"] = now_seconds()
+
+    for player in room["players"]:
+        player["score"] = 0
+        player["correctAnswers"] = 0
+        player["currentStreak"] = 0
+        player["bestStreak"] = 0
 
 
 def cleanup_rooms():
@@ -618,6 +674,26 @@ class BeatBlitzHandler(SimpleHTTPRequestHandler):
             except KeyError as error:
                 json_response(self, {"error": str(error)}, status=HTTPStatus.NOT_FOUND)
             except (PermissionError, ValueError) as error:
+                json_response(self, {"error": str(error)}, status=HTTPStatus.BAD_REQUEST)
+            return
+
+        if self.path.startswith("/api/rooms/") and self.path.endswith("/restart"):
+            room_code = self.path.split("/")[3]
+            try:
+                with ROOM_LOCK:
+                    room = find_room(room_code)
+                    player = require_player(room, self.headers)
+                    if not player["isHost"]:
+                        raise PermissionError("Only the host can restart the game.")
+                    restart_room(room)
+                    print(
+                        f"Restarted room {room_code} with new game instance {room['gameInstanceId']}",
+                        flush=True,
+                    )
+                    json_response(self, {"ok": True, "state": serialize_room(room, player["id"])})
+            except KeyError as error:
+                json_response(self, {"error": str(error)}, status=HTTPStatus.NOT_FOUND)
+            except (PermissionError, ValueError, urllib.error.URLError) as error:
                 json_response(self, {"error": str(error)}, status=HTTPStatus.BAD_REQUEST)
             return
 

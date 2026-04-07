@@ -15,6 +15,7 @@ const state = {
   session: loadSession(),
   bootstrap: null,
   roomState: null,
+  gameInstanceId: null,
   pollId: null,
   selectedAnswerId: null,
   feedbackMessage: "Welcome to Roommate Radio.",
@@ -23,6 +24,7 @@ const state = {
 const app = document.querySelector("#app");
 const landingTemplate = document.querySelector("#landing-template");
 const dashboardTemplate = document.querySelector("#dashboard-template");
+const DEBUG_PREFIX = "[RoommateRadio]";
 
 init();
 
@@ -134,6 +136,7 @@ function paintDashboard() {
   const previewPlayer = document.querySelector("#preview-player");
   const answers = document.querySelector("#answers");
   const feedback = document.querySelector("#feedback");
+  const endgameStage = document.querySelector("#endgame-stage");
   const startButton = document.querySelector("#start-game-button");
   const nextButton = document.querySelector("#next-round-button");
 
@@ -192,6 +195,7 @@ function paintDashboard() {
   promptCopy.textContent = getPromptCopy(roomState);
 
   renderAnswers(answers, roomState);
+  renderEndgame(endgameStage, roomState);
 
   if (startButton) {
     startButton.disabled = roomState.phase !== "lobby" || roomState.players.length < 1;
@@ -214,25 +218,36 @@ function renderAnswers(container, roomState) {
   }
 
   container.innerHTML = "";
+  container.classList.toggle("hidden", roomState.phase === "finished");
 
   question.answers.forEach((answer, index) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "answer-card";
+    const isCorrect = answer.id === roomState.correctAnswerId;
+    const isSelected = selected === answer.id;
+    const answerLabel = showReveal
+      ? isCorrect
+        ? "Correct answer"
+        : isSelected
+          ? "Your pick"
+          : `Option ${index + 1}`
+      : `Option ${index + 1}`;
+
     button.innerHTML = `
-      <span>Option ${index + 1}</span>
+      <span>${answerLabel}</span>
       <strong>${answer.title}</strong>
       <span>${answer.artist}</span>
     `;
 
-    if (selected === answer.id) {
+    if (isSelected) {
       button.classList.add("selected");
     }
 
     if (showReveal) {
-      if (answer.id === roomState.correctAnswerId) {
+      if (isCorrect) {
         button.classList.add("correct");
-      } else if (selected === answer.id) {
+      } else if (isSelected) {
         button.classList.add("incorrect");
       }
       button.classList.add("locked");
@@ -246,6 +261,129 @@ function renderAnswers(container, roomState) {
 
     container.appendChild(button);
   });
+}
+
+function renderEndgame(container, roomState) {
+  if (!container) {
+    return;
+  }
+
+  const isFinished = roomState.phase === "finished";
+  container.classList.toggle("hidden", !isFinished);
+
+  if (!isFinished) {
+    return;
+  }
+
+  const podium = document.querySelector("#podium");
+  const myResults = document.querySelector("#my-results");
+  const fullLeaderboard = document.querySelector("#full-leaderboard");
+  const postGameActions = document.querySelector("#post-game-actions");
+  const celebrationBanner = document.querySelector("#celebration-banner");
+  const topThree = roomState.players.slice(0, 3);
+  const myPlayer = roomState.players.find((player) => player.id === state.session.playerId);
+  const winner = roomState.winner;
+  const didWin = winner && winner.id === state.session.playerId;
+
+  celebrationBanner.innerHTML = `
+    <div class="celebration-copy ${didWin ? "winner-glow" : ""}">
+      <p class="eyebrow">Final Results</p>
+      <h2>${didWin ? "You Won!" : "Game Over"}</h2>
+      <p>${winner ? `${winner.name} takes the crown with ${winner.score} points.` : "Final standings are locked in."}</p>
+      <div class="confetti-strip" aria-hidden="true">
+        ${Array.from({ length: 18 }, (_, index) => `<span style="--piece:${index};"></span>`).join("")}
+      </div>
+    </div>
+  `;
+
+  podium.innerHTML = topThree.length
+    ? topThree
+        .map((player, index) => {
+          const rank = index + 1;
+          return `
+            <article class="podium-card rank-${rank} ${player.id === winner?.id ? "winner-glow" : ""}">
+              <span class="podium-rank">${getOrdinal(rank)}</span>
+              <strong>${player.name}</strong>
+              <span>${player.score} pts</span>
+              <small>${player.correctAnswers} correct • Best streak ${player.bestStreak}</small>
+            </article>
+          `;
+        })
+        .join("")
+    : `<article class="feedback-card">No player scores yet.</article>`;
+
+  myResults.innerHTML = `
+    <div class="my-results-head">
+      <div>
+        <p class="eyebrow">Your Result</p>
+        <h3>${state.session.role === "host" ? "Host view" : `Rank #${roomState.myRank ?? "-"}`}</h3>
+      </div>
+      <span class="pill alt">${state.session.role === "host" ? "Spectator" : `${roomState.myStats.score ?? 0} pts`}</span>
+    </div>
+    <div class="result-stats">
+      <div class="status-card">
+        <span>Total score</span>
+        <strong>${roomState.myStats.score ?? "-"}</strong>
+      </div>
+      <div class="status-card">
+        <span>Correct answers</span>
+        <strong>${roomState.myStats.correctAnswers ?? "-"}</strong>
+      </div>
+      <div class="status-card">
+        <span>Best streak</span>
+        <strong>${roomState.myStats.bestStreak ?? "-"}</strong>
+      </div>
+    </div>
+    ${
+      myPlayer
+        ? `<p class="result-summary">${didWin ? "You finished on top. Queue up another round and defend the title." : `You finished ${getOrdinal(roomState.myRank)} with ${myPlayer.correctAnswers} correct answers.`}</p>`
+        : `<p class="result-summary">The host can launch another showdown or start over with a fresh room.</p>`
+    }
+  `;
+
+  fullLeaderboard.innerHTML = `
+    <div class="player-list-header">
+      <h3>Full Leaderboard</h3>
+      <span class="pill">${roomState.players.length} players</span>
+    </div>
+    <div class="leaderboard leaderboard-finished">
+      ${roomState.players
+        .map(
+          (player, index) => `
+            <div class="leaderboard-item ${player.id === state.session.playerId ? "current-player" : ""}">
+              <div>
+                <strong>${index + 1}. ${player.name}</strong>
+                <span>${player.correctAnswers} correct • Best streak ${player.bestStreak}</span>
+              </div>
+              <strong>${player.score}</strong>
+            </div>
+          `
+        )
+        .join("")}
+    </div>
+  `;
+
+  const actionButtons = [];
+
+  if (state.session.role === "host") {
+    actionButtons.push(`<button type="button" id="play-again-button" class="primary-button">Play Again</button>`);
+    actionButtons.push(`<button type="button" id="start-new-game-button" class="secondary-button">Start New Game</button>`);
+  }
+
+  actionButtons.push(`<button type="button" id="leave-room-finished-button" class="ghost-button">Leave Room</button>`);
+
+  postGameActions.innerHTML = actionButtons.join("");
+
+  document.querySelector("#leave-room-finished-button").addEventListener("click", leaveRoom);
+
+  if (state.session.role === "host") {
+    console.info(`${DEBUG_PREFIX} attaching Play Again handler`, {
+      roomCode: state.session.roomCode,
+      gameInstanceId: roomState.gameInstanceId,
+    });
+    document.querySelector("#play-again-button").addEventListener("click", handleRestartGame);
+    document.querySelector("#start-new-game-button").addEventListener("click", leaveRoom);
+  }
 }
 
 async function handleCreateRoom(event) {
@@ -271,6 +409,7 @@ async function handleCreateRoom(event) {
     };
     saveSession();
     state.roomState = room.state;
+    state.gameInstanceId = room.state.gameInstanceId;
     state.feedbackMessage = `Room ${room.roomCode} is ready. Share the code and start when players join.`;
     renderApp();
     startPolling();
@@ -300,6 +439,7 @@ async function handleJoinRoom(event) {
     };
     saveSession();
     state.roomState = player.state;
+    state.gameInstanceId = player.state.gameInstanceId;
     state.feedbackMessage = `Joined room ${roomCode}. Waiting for the host to kick things off.`;
     renderApp();
     startPolling();
@@ -316,6 +456,37 @@ async function handleStartGame() {
 async function handleNextRound() {
   await authedRequest(`/api/rooms/${state.session.roomCode}/next`, { method: "POST" });
   await pollRoom();
+}
+
+async function handleRestartGame() {
+  const playAgainButton = document.querySelector("#play-again-button");
+  console.info(`${DEBUG_PREFIX} Play Again clicked`, {
+    roomCode: state.session.roomCode,
+    gameInstanceId: state.roomState?.gameInstanceId,
+  });
+
+  if (playAgainButton) {
+    playAgainButton.disabled = true;
+    playAgainButton.textContent = "Restarting...";
+  }
+
+  try {
+    const response = await authedRequest(`/api/rooms/${state.session.roomCode}/restart`, {
+      method: "POST",
+    });
+    console.info(`${DEBUG_PREFIX} restart response received`, response);
+    applyRoomState(response.state, { source: "restart-response" });
+    startPolling();
+  } catch (error) {
+    console.error(`${DEBUG_PREFIX} Play Again failed`, error);
+    window.alert(error.message);
+  } finally {
+    const refreshedPlayAgainButton = document.querySelector("#play-again-button");
+    if (refreshedPlayAgainButton) {
+      refreshedPlayAgainButton.disabled = false;
+      refreshedPlayAgainButton.textContent = "Play Again";
+    }
+  }
 }
 
 async function submitAnswer(answerId) {
@@ -337,6 +508,7 @@ function leaveRoom() {
   stopPolling();
   state.session = null;
   state.roomState = null;
+  state.gameInstanceId = null;
   state.selectedAnswerId = null;
   saveSession();
   renderApp();
@@ -361,14 +533,22 @@ async function pollRoom() {
   }
 
   try {
-    state.roomState = await authedRequest(`/api/rooms/${state.session.roomCode}/state`);
-    if (state.roomState.myAnswerId) {
-      state.selectedAnswerId = state.roomState.myAnswerId;
-    }
-    if (document.querySelector("#role-label")) {
-      paintDashboard();
-    }
+    const nextRoomState = await authedRequest(`/api/rooms/${state.session.roomCode}/state`);
+    applyRoomState(nextRoomState, { source: "poll" });
   } catch (error) {
+    if (shouldResetSession(error)) {
+      const previousRoomCode = state.session.roomCode;
+      stopPolling();
+      state.session = null;
+      state.roomState = null;
+      state.gameInstanceId = null;
+      state.selectedAnswerId = null;
+      saveSession();
+      state.feedbackMessage = `Your previous room ${previousRoomCode} is no longer active. Create a new game or join with a fresh code.`;
+      renderApp();
+      return;
+    }
+
     state.feedbackMessage = error.message;
     if (document.querySelector("#feedback")) {
       document.querySelector("#feedback").textContent = error.message;
@@ -398,6 +578,10 @@ async function apiRequest(path, options = {}) {
 
   for (const requestUrl of requestUrls) {
     try {
+      console.info(`${DEBUG_PREFIX} request`, {
+        method: options.method || "GET",
+        url: requestUrl,
+      });
       const response = await fetch(requestUrl, options);
       const data = await response.json().catch(() => ({}));
 
@@ -417,9 +601,20 @@ async function apiRequest(path, options = {}) {
         throw new Error(data.error || `Request failed with status ${response.status}.`);
       }
 
+      console.info(`${DEBUG_PREFIX} response`, {
+        method: options.method || "GET",
+        url: requestUrl,
+        status: response.status,
+        data,
+      });
       return data;
     } catch (error) {
       if (error instanceof TypeError) {
+        console.warn(`${DEBUG_PREFIX} network error`, {
+          method: options.method || "GET",
+          url: requestUrl,
+          error: error.message,
+        });
         lastNetworkError = error;
         continue;
       }
@@ -490,7 +685,7 @@ function getPromptTitle(roomState) {
     return "Waiting for the room to start.";
   }
   if (roomState.phase === "finished") {
-    return "Game complete.";
+    return roomState.winner ? `${roomState.winner.name} wins the room.` : "Game complete.";
   }
   return "Guess the song title";
 }
@@ -511,6 +706,12 @@ function getPromptCopy(roomState) {
   if (roomState.phase === "reveal") {
     return `Correct answer: ${roomState.correctAnswerTitle} by ${roomState.correctAnswerArtist}.`;
   }
+  if (roomState.winner?.id === state.session.playerId) {
+    return "Victory secured. Enjoy the confetti and run it back.";
+  }
+  if (roomState.winner) {
+    return `${roomState.winner.name} takes the win. Ready for a rematch?`;
+  }
   return "Share the leaderboard and start a fresh room for another playlist.";
 }
 
@@ -529,9 +730,99 @@ function getFeedbackMessage(roomState) {
   if (roomState.phase === "reveal") {
     return `${roomState.correctAnswerTitle} by ${roomState.correctAnswerArtist}. Host can move to the next round.`;
   }
+  if (roomState.winner?.id === state.session.playerId) {
+    return "Champion status unlocked.";
+  }
+  if (roomState.winner) {
+    return `${roomState.winner.name} finishes first with ${roomState.winner.score} points.`;
+  }
   return "Final standings are in.";
 }
 
 function capitalize(value) {
   return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function didEnterNewGameCycle(previousRoomState, nextRoomState) {
+  return (
+    Boolean(previousRoomState?.gameInstanceId) &&
+    Boolean(nextRoomState?.gameInstanceId) &&
+    previousRoomState.gameInstanceId !== nextRoomState.gameInstanceId
+  );
+}
+
+function applyRoomState(nextRoomState, { source } = {}) {
+  const enteredNewCycle = didEnterNewGameCycle(state.roomState, nextRoomState);
+
+  if (enteredNewCycle) {
+    console.info(`${DEBUG_PREFIX} detected new game cycle`, {
+      source,
+      previousGameInstanceId: state.roomState?.gameInstanceId,
+      nextGameInstanceId: nextRoomState.gameInstanceId,
+    });
+    resetTransientGameState(nextRoomState);
+  }
+
+  state.roomState = nextRoomState;
+  state.gameInstanceId = nextRoomState.gameInstanceId;
+
+  if (state.roomState.myAnswerId) {
+    state.selectedAnswerId = state.roomState.myAnswerId;
+  } else if (state.roomState.phase === "lobby" || state.roomState.phase === "round") {
+    state.selectedAnswerId = null;
+  }
+
+  if (document.querySelector("#role-label")) {
+    paintDashboard();
+  }
+}
+
+function resetTransientGameState(roomState) {
+  console.info(`${DEBUG_PREFIX} resetting transient UI state`, {
+    roomCode: state.session?.roomCode,
+    gameInstanceId: roomState.gameInstanceId,
+    phase: roomState.phase,
+  });
+  state.selectedAnswerId = null;
+
+  if (roomState.phase === "lobby") {
+    state.feedbackMessage =
+      state.session.role === "host"
+        ? `Room ${state.session.roomCode} is reset. Start when everyone is ready for the rematch.`
+        : `The host restarted the game. You're back in the lobby for a fresh round.`;
+  }
+}
+
+function shouldResetSession(error) {
+  const message = String(error?.message || "").toLowerCase();
+  return (
+    message.includes("room not found") ||
+    message.includes("not authorized") ||
+    message.includes("not authorised") ||
+    message.includes("missing authentication headers")
+  );
+}
+
+function getOrdinal(value) {
+  if (value == null) {
+    return "-";
+  }
+
+  const remainder = value % 100;
+  if (remainder >= 11 && remainder <= 13) {
+    return `${value}th`;
+  }
+
+  const lastDigit = value % 10;
+  if (lastDigit === 1) {
+    return `${value}st`;
+  }
+  if (lastDigit === 2) {
+    return `${value}nd`;
+  }
+  if (lastDigit === 3) {
+    return `${value}rd`;
+  }
+
+  return `${value}th`;
 }
