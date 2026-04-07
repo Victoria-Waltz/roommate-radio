@@ -9,6 +9,8 @@ const fallbackGenres = [
   { label: "Alternative", term: "alternative" },
 ];
 
+const API_BASE_URL_CANDIDATES = getApiBaseUrls();
+
 const state = {
   session: loadSession(),
   bootstrap: null,
@@ -25,12 +27,21 @@ const dashboardTemplate = document.querySelector("#dashboard-template");
 init();
 
 async function init() {
+  redirectToServedApp();
   await loadBootstrap();
   renderApp();
 
   if (state.session) {
     startPolling();
   }
+}
+
+function redirectToServedApp() {
+  if (window.location.protocol !== "file:") {
+    return;
+  }
+
+  window.location.replace("http://127.0.0.1:8000/");
 }
 
 async function loadBootstrap() {
@@ -240,21 +251,15 @@ function renderAnswers(container, roomState) {
 async function handleCreateRoom(event) {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
-  const genre = form.get("genre");
-  const roundCount = Number(form.get("roundCount"));
-  const roundTime = Number(form.get("roundTime"));
 
   try {
-    const tracks = await fetchTracksForGenre(genre);
-    const questions = buildQuestions(tracks, roundCount);
     const room = await apiRequest("/api/rooms", {
       method: "POST",
       body: JSON.stringify({
         hostName: form.get("hostName").trim(),
-        genre,
-        roundCount,
-        roundTime,
-        questions,
+        genre: form.get("genre"),
+        roundCount: Number(form.get("roundCount")),
+        roundTime: Number(form.get("roundTime")),
       }),
     });
 
@@ -385,14 +390,60 @@ async function authedRequest(path, options = {}) {
 }
 
 async function apiRequest(path, options = {}) {
-  const response = await fetch(path, options);
-  const data = await response.json().catch(() => ({}));
+  const requestUrls = path.startsWith("http")
+    ? [path]
+    : API_BASE_URL_CANDIDATES.map((baseUrl) => new URL(path, baseUrl).toString());
 
-  if (!response.ok) {
-    throw new Error(data.error || "Request failed.");
+  let lastNetworkError = null;
+
+  for (const requestUrl of requestUrls) {
+    try {
+      const response = await fetch(requestUrl, options);
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        const shouldTryNext =
+          requestUrls.length > 1 &&
+          (response.status === 404 ||
+            response.status === 405 ||
+            response.status === 501 ||
+            !String(requestUrl).startsWith("http://127.0.0.1:8000") &&
+              !String(requestUrl).startsWith("http://localhost:8000"));
+
+        if (shouldTryNext) {
+          continue;
+        }
+
+        throw new Error(data.error || `Request failed with status ${response.status}.`);
+      }
+
+      return data;
+    } catch (error) {
+      if (error instanceof TypeError) {
+        lastNetworkError = error;
+        continue;
+      }
+
+      throw error;
+    }
   }
 
-  return data;
+  throw new Error(
+    `${lastNetworkError?.message || "Failed to fetch"} Tried ${requestUrls.join(", ")}.`
+  );
+}
+
+function getApiBaseUrls() {
+  const urls = [];
+
+  if (window.location.protocol !== "file:") {
+    urls.push(window.location.origin);
+  }
+
+  urls.push("http://127.0.0.1:8000");
+  urls.push("http://localhost:8000");
+
+  return [...new Set(urls)];
 }
 
 function loadSession() {
@@ -483,80 +534,4 @@ function getFeedbackMessage(roomState) {
 
 function capitalize(value) {
   return value.charAt(0).toUpperCase() + value.slice(1);
-}
-
-async function fetchTracksForGenre(genre) {
-  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(
-    genre
-  )}&media=music&entity=song&limit=50`;
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error("The host browser could not load songs for that genre.");
-  }
-
-  const data = await response.json();
-  const tracks = data.results.filter(
-    (track) =>
-      track.previewUrl &&
-      track.trackName &&
-      track.artistName &&
-      track.trackId
-  );
-
-  if (tracks.length < 12) {
-    throw new Error("That genre did not return enough preview tracks. Try another one.");
-  }
-
-  return tracks;
-}
-
-function buildQuestions(tracks, roundCount) {
-  const shuffledTracks = shuffle([...tracks]);
-  const questions = [];
-
-  for (let round = 0; round < roundCount; round += 1) {
-    const correctTrack = shuffledTracks[round];
-    const decoys = shuffledTracks
-      .filter((track) => track.trackId !== correctTrack.trackId)
-      .slice(roundCount + round * 3, roundCount + round * 3 + 3);
-
-    if (decoys.length < 3) {
-      break;
-    }
-
-    questions.push({
-      previewUrl: correctTrack.previewUrl,
-      correctAnswerId: correctTrack.trackId,
-      correctAnswerTitle: correctTrack.trackName,
-      correctAnswerArtist: correctTrack.artistName,
-      answers: shuffle([
-        {
-          id: correctTrack.trackId,
-          title: correctTrack.trackName,
-          artist: correctTrack.artistName,
-        },
-        ...decoys.map((track) => ({
-          id: track.trackId,
-          title: track.trackName,
-          artist: track.artistName,
-        })),
-      ]),
-    });
-  }
-
-  if (questions.length < roundCount) {
-    throw new Error("The host browser could not build enough rounds from that genre.");
-  }
-
-  return questions;
-}
-
-function shuffle(items) {
-  for (let index = items.length - 1; index > 0; index -= 1) {
-    const swapIndex = Math.floor(Math.random() * (index + 1));
-    [items[index], items[swapIndex]] = [items[swapIndex], items[index]];
-  }
-
-  return items;
 }

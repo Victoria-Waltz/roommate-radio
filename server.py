@@ -1,4 +1,6 @@
+import argparse
 import json
+import os
 import random
 import string
 import threading
@@ -12,8 +14,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
-HOST = "0.0.0.0"
-PORT = 8000
+DEFAULT_HOST = "0.0.0.0"
+DEFAULT_PORT = 8000
 CATALOG_LIMIT = 50
 MAX_ROOM_AGE_SECONDS = 60 * 60 * 8
 STATIC_ROOT = Path(__file__).resolve().parent
@@ -484,6 +486,10 @@ class BeatBlitzHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         cleanup_rooms()
 
+        if self.path == "/healthz":
+            json_response(self, {"ok": True})
+            return
+
         if self.path == "/api/bootstrap":
             json_response(self, {"genres": GENRES})
             return
@@ -618,9 +624,26 @@ class BeatBlitzHandler(SimpleHTTPRequestHandler):
         json_response(self, {"error": "Unknown route."}, status=HTTPStatus.NOT_FOUND)
 
 
+def parse_args():
+    parser = argparse.ArgumentParser(description="Run the Roommate Radio server.")
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("ROOMMATE_RADIO_HOST", os.environ.get("HOST", DEFAULT_HOST)),
+        help=f"Host interface to bind to. Default: {DEFAULT_HOST}",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("ROOMMATE_RADIO_PORT", os.environ.get("PORT", DEFAULT_PORT))),
+        help=f"Port to listen on. Default: {DEFAULT_PORT}",
+    )
+    return parser.parse_args()
+
+
 def main():
-    server = ThreadingHTTPServer((HOST, PORT), BeatBlitzHandler)
-    print(f"Roommate Radio running on port {PORT}")
+    args = parse_args()
+    server = ThreadingHTTPServer((args.host, args.port), BeatBlitzHandler)
+    print(f"Roommate Radio running on http://127.0.0.1:{args.port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

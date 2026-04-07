@@ -19,7 +19,23 @@ Start the built-in server:
 python server.py
 ```
 
+Or choose a custom port:
+
+```powershell
+python server.py --port 5500
+```
+
 Then open [http://127.0.0.1:8000](http://127.0.0.1:8000) in the host browser and on any player devices connected to the same machine or network routing you choose to expose.
+
+## Deploy it
+
+This project is ready to deploy as a single Python web service.
+
+- It now supports the standard platform `PORT` environment variable
+- It exposes a health endpoint at `/healthz`
+- It includes [render.yaml](/C:/Users/vwalt/OneDrive/Documents/New%20project/render.yaml), [Procfile](/C:/Users/vwalt/OneDrive/Documents/New%20project/Procfile), and [runtime.txt](/C:/Users/vwalt/OneDrive/Documents/New%20project/runtime.txt)
+
+Deployment notes are in [DEPLOYMENT.md](/C:/Users/vwalt/OneDrive/Documents/New%20project/DEPLOYMENT.md).
 
 ## How to play
 
