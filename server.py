@@ -16,19 +16,35 @@ from pathlib import Path
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8000
-CATALOG_LIMIT = 50
+CATALOG_LIMIT = 200
 MAX_ROOM_AGE_SECONDS = 60 * 60 * 8
 STATIC_ROOT = Path(__file__).resolve().parent
 
 GENRES = [
-    {"label": "Pop", "term": "pop"},
-    {"label": "Hip-Hop", "term": "hip-hop"},
-    {"label": "Rock", "term": "rock"},
-    {"label": "Country", "term": "country"},
-    {"label": "Dance", "term": "dance"},
-    {"label": "R&B / Soul", "term": "rnb"},
-    {"label": "Latin", "term": "latin"},
-    {"label": "Alternative", "term": "alternative"},
+    {"label": "Pop", "term": "pop", "query": "pop"},
+    {"label": "Hip-Hop", "term": "hip-hop", "query": "hip hop"},
+    {"label": "Rock", "term": "rock", "query": "rock"},
+    {"label": "Country", "term": "country", "query": "country"},
+    {"label": "Dance", "term": "dance", "query": "dance"},
+    {"label": "R&B / Soul", "term": "rnb", "query": "rnb soul"},
+    {"label": "Latin", "term": "latin", "query": "latin"},
+    {"label": "Alternative", "term": "alternative", "query": "alternative"},
+    {"label": "Indie Pop", "term": "indie-pop", "query": "indie pop"},
+    {"label": "Electronic", "term": "electronic", "query": "electronic"},
+    {"label": "Singer-Songwriter", "term": "singer-songwriter", "query": "singer songwriter"},
+    {"label": "Disco", "term": "disco", "query": "disco"},
+    {"label": "Jazz", "term": "jazz", "query": "jazz"},
+    {"label": "Lana Del Rey", "term": "lana-del-rey", "query": "lana del rey"},
+]
+
+DECADES = [
+    {"label": "All Decades", "term": "all", "startYear": None, "endYear": None},
+    {"label": "1970s", "term": "1970s", "startYear": 1970, "endYear": 1979},
+    {"label": "1980s", "term": "1980s", "startYear": 1980, "endYear": 1989},
+    {"label": "1990s", "term": "1990s", "startYear": 1990, "endYear": 1999},
+    {"label": "2000s", "term": "2000s", "startYear": 2000, "endYear": 2009},
+    {"label": "2010s", "term": "2010s", "startYear": 2010, "endYear": 2019},
+    {"label": "2020s", "term": "2020s", "startYear": 2020, "endYear": 2029},
 ]
 
 ROOMS = {}
@@ -80,10 +96,35 @@ def genre_by_term(term):
     return next((genre for genre in GENRES if genre["term"] == term), None)
 
 
-def fetch_tracks(genre_term):
+def decade_by_term(term):
+    return next((decade for decade in DECADES if decade["term"] == term), DECADES[0])
+
+
+def release_year(value):
+    if not value:
+        return None
+    year_fragment = str(value)[:4]
+    if year_fragment.isdigit():
+        return int(year_fragment)
+    return None
+
+
+def filter_tracks_by_decade(tracks, decade):
+    if decade["term"] == "all":
+        return tracks
+
+    return [
+        track
+        for track in tracks
+        if track.get("releaseYear")
+        and decade["startYear"] <= track["releaseYear"] <= decade["endYear"]
+    ]
+
+
+def fetch_tracks(genre):
     query = urllib.parse.urlencode(
         {
-            "term": genre_term,
+            "term": genre["query"],
             "media": "music",
             "entity": "song",
             "limit": CATALOG_LIMIT,
@@ -112,11 +153,38 @@ def fetch_tracks(genre_term):
                 "title": title,
                 "artist": artist,
                 "previewUrl": preview_url,
+                "releaseYear": release_year(track.get("releaseDate")),
             }
         )
         seen_ids.add(track_id)
 
     return tracks
+
+
+def prepare_room_questions(genre, requested_decade_term, round_count):
+    requested_decade = decade_by_term(requested_decade_term)
+    tracks = fetch_tracks(genre)
+    minimum_tracks = round_count * 4
+
+    filtered_tracks = filter_tracks_by_decade(tracks, requested_decade)
+    applied_decade = requested_decade
+    filter_notice = None
+
+    if requested_decade["term"] != "all" and len(filtered_tracks) < minimum_tracks:
+        filtered_tracks = tracks
+        applied_decade = decade_by_term("all")
+        filter_notice = (
+            f"Not enough {requested_decade['label']} {genre['label']} previews were available, "
+            "so this room is using all decades instead."
+        )
+
+    if len(filtered_tracks) < minimum_tracks:
+        raise ValueError(
+            f"Not enough preview-ready tracks were returned for {genre['label']}. "
+            "Try another genre or broaden the decade filter."
+        )
+
+    return build_questions(filtered_tracks, round_count), requested_decade, applied_decade, filter_notice
 
 
 def build_questions(tracks, round_count):
@@ -207,18 +275,22 @@ def normalize_questions(raw_questions, round_count):
     return questions
 
 
-def create_room(host_name, genre_term, round_count, round_time, prepared_questions=None):
+def create_room(host_name, genre_term, decade_term, round_count, round_time, prepared_questions=None):
     genre = genre_by_term(genre_term)
     if not genre:
         raise ValueError("Unsupported genre.")
 
     if prepared_questions:
         questions = normalize_questions(prepared_questions, round_count)
+        requested_decade = decade_by_term(decade_term)
+        applied_decade = requested_decade
+        filter_notice = None
     else:
-        tracks = fetch_tracks(genre_term)
-        if len(tracks) < round_count * 4:
-            raise ValueError("Not enough preview-ready tracks were returned for that genre.")
-        questions = build_questions(tracks, round_count)
+        questions, requested_decade, applied_decade, filter_notice = prepare_room_questions(
+            genre,
+            decade_term,
+            round_count,
+        )
 
     room_code = random_code()
     while room_code in ROOMS:
@@ -241,6 +313,11 @@ def create_room(host_name, genre_term, round_count, round_time, prepared_questio
         "roomCode": room_code,
         "genreLabel": genre["label"],
         "genreTerm": genre["term"],
+        "requestedDecadeLabel": requested_decade["label"],
+        "requestedDecadeTerm": requested_decade["term"],
+        "decadeLabel": applied_decade["label"],
+        "decadeTerm": applied_decade["term"],
+        "filterNotice": filter_notice,
         "roundCount": round_count,
         "roundTime": round_time,
         "gameInstanceId": uuid.uuid4().hex,
@@ -347,6 +424,9 @@ def serialize_room(room, current_player_id):
     payload = {
         "roomCode": room["roomCode"],
         "genreLabel": room["genreLabel"],
+        "decadeLabel": room["decadeLabel"],
+        "requestedDecadeLabel": room["requestedDecadeLabel"],
+        "filterNotice": room.get("filterNotice"),
         "gameInstanceId": room["gameInstanceId"],
         "phase": room["phase"],
         "totalRounds": room["roundCount"],
@@ -500,12 +580,29 @@ def restart_room(room):
     existing_questions = json.loads(json.dumps(room["questions"]))
 
     try:
-        tracks = fetch_tracks(room["genreTerm"])
-        if len(tracks) < room["roundCount"] * 4:
-            raise ValueError("Not enough preview-ready tracks were returned for that genre.")
-        room["questions"] = build_questions(tracks, room["roundCount"])
+        genre = genre_by_term(room["genreTerm"])
+        if not genre:
+            raise ValueError("Unsupported genre.")
+        (
+            room["questions"],
+            requested_decade,
+            applied_decade,
+            filter_notice,
+        ) = prepare_room_questions(
+            genre,
+            room["requestedDecadeTerm"],
+            room["roundCount"],
+        )
+        room["requestedDecadeLabel"] = requested_decade["label"]
+        room["requestedDecadeTerm"] = requested_decade["term"]
+        room["decadeLabel"] = applied_decade["label"]
+        room["decadeTerm"] = applied_decade["term"]
+        room["filterNotice"] = filter_notice
     except (ValueError, urllib.error.URLError):
         room["questions"] = shuffle(existing_questions)
+        room["filterNotice"] = (
+            "The music catalog was unavailable for a fresh pull, so this rematch is using a reshuffled mix."
+        )
 
     room["gameInstanceId"] = uuid.uuid4().hex
     room["currentRoundIndex"] = -1
@@ -554,7 +651,7 @@ class BeatBlitzHandler(SimpleHTTPRequestHandler):
             return
 
         if self.path == "/api/bootstrap":
-            json_response(self, {"genres": GENRES})
+            json_response(self, {"genres": GENRES, "decades": DECADES})
             return
 
         if self.path.startswith("/api/rooms/") and self.path.endswith("/state"):
@@ -583,6 +680,7 @@ class BeatBlitzHandler(SimpleHTTPRequestHandler):
                 payload = read_json(self)
                 host_name = clean_name(payload.get("hostName"), "Host")
                 genre_term = payload.get("genre")
+                decade_term = payload.get("decade", "all")
                 round_count = max(3, min(10, int(payload.get("roundCount", 5))))
                 round_time = max(8, min(25, int(payload.get("roundTime", 15))))
                 prepared_questions = payload.get("questions")
@@ -591,6 +689,7 @@ class BeatBlitzHandler(SimpleHTTPRequestHandler):
                     room, host_player = create_room(
                         host_name,
                         genre_term,
+                        decade_term,
                         round_count,
                         round_time,
                         prepared_questions=prepared_questions,
