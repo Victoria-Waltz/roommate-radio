@@ -7,6 +7,22 @@ const fallbackGenres = [
   { label: "R&B / Soul", term: "rnb" },
   { label: "Latin", term: "latin" },
   { label: "Alternative", term: "alternative" },
+  { label: "Indie Pop", term: "indie-pop" },
+  { label: "Electronic", term: "electronic" },
+  { label: "Singer-Songwriter", term: "singer-songwriter" },
+  { label: "Disco", term: "disco" },
+  { label: "Jazz", term: "jazz" },
+  { label: "Lana Del Rey", term: "lana-del-rey" },
+];
+
+const fallbackDecades = [
+  { label: "All Decades", term: "all" },
+  { label: "1970s", term: "1970s" },
+  { label: "1980s", term: "1980s" },
+  { label: "1990s", term: "1990s" },
+  { label: "2000s", term: "2000s" },
+  { label: "2010s", term: "2010s" },
+  { label: "2020s", term: "2020s" },
 ];
 
 const API_BASE_URL_CANDIDATES = getApiBaseUrls();
@@ -51,7 +67,7 @@ async function loadBootstrap() {
     state.bootstrap = await apiRequest("/api/bootstrap");
   } catch (error) {
     state.feedbackMessage = `${error.message} Run \`python server.py\` and open http://127.0.0.1:8000.`;
-    state.bootstrap = { genres: fallbackGenres, offline: true };
+    state.bootstrap = { genres: fallbackGenres, decades: fallbackDecades, offline: true };
   }
 }
 
@@ -71,6 +87,7 @@ function renderLanding() {
   const createForm = document.querySelector("#create-room-form");
   const joinForm = document.querySelector("#join-room-form");
   const genreSelect = createForm.querySelector('select[name="genre"]');
+  const decadeSelect = createForm.querySelector('select[name="decade"]');
   const roundCountInput = createForm.querySelector('input[name="roundCount"]');
   const roundTimeInput = createForm.querySelector('input[name="roundTime"]');
   const roundCountValue = createForm.querySelector('[data-field="roundCountValue"]');
@@ -79,9 +96,15 @@ function renderLanding() {
   genreSelect.innerHTML = state.bootstrap.genres
     .map((genre) => `<option value="${genre.term}">${genre.label}</option>`)
     .join("");
+  decadeSelect.innerHTML = state.bootstrap.decades
+    .map((decade) => `<option value="${decade.term}">${decade.label}</option>`)
+    .join("");
 
   if (!genreSelect.value && state.bootstrap.genres.length > 0) {
     genreSelect.value = state.bootstrap.genres[0].term;
+  }
+  if (!decadeSelect.value && state.bootstrap.decades.length > 0) {
+    decadeSelect.value = state.bootstrap.decades[0].term;
   }
 
   const syncSliders = () => {
@@ -124,6 +147,7 @@ function paintDashboard() {
   const roleLabel = document.querySelector("#role-label");
   const roomCodePill = document.querySelector("#room-code-pill");
   const sidebarGenre = document.querySelector("#sidebar-genre");
+  const sidebarDecade = document.querySelector("#sidebar-decade");
   const sidebarPlayerCount = document.querySelector("#sidebar-player-count");
   const leaderboard = document.querySelector("#leaderboard");
   const phasePill = document.querySelector("#phase-pill");
@@ -145,6 +169,7 @@ function paintDashboard() {
 
   if (!roomState) {
     sidebarGenre.textContent = "-";
+    sidebarDecade.textContent = "-";
     sidebarPlayerCount.textContent = "0";
     roundLabel.textContent = "0 / 0";
     timerLabel.textContent = "--";
@@ -155,6 +180,7 @@ function paintDashboard() {
   }
 
   sidebarGenre.textContent = roomState.genreLabel;
+  sidebarDecade.textContent = roomState.decadeLabel;
   sidebarPlayerCount.textContent = String(roomState.players.length);
   phasePill.textContent = capitalize(roomState.phase);
   roundLabel.textContent = `${roomState.currentRoundNumber} / ${roomState.totalRounds}`;
@@ -165,21 +191,7 @@ function paintDashboard() {
   const me = roomState.players.find((player) => player.id === state.session.playerId);
   scoreLabel.textContent = me ? String(me.score) : state.session.role === "host" ? "-" : "0";
 
-  leaderboard.innerHTML = roomState.players.length
-    ? roomState.players
-        .map(
-          (player, index) => `
-            <div class="leaderboard-item">
-              <div>
-                <strong>${index + 1}. ${player.name}</strong>
-                <span>${player.hasAnswered ? "Locked in" : "Waiting"}</span>
-              </div>
-              <strong>${player.score}</strong>
-            </div>
-          `
-        )
-        .join("")
-    : `<div class="leaderboard-item"><span>No players yet</span><strong>0</strong></div>`;
+  leaderboard.innerHTML = renderSidebarLeaderboard(roomState);
 
   if (roomState.question?.previewUrl) {
     if (previewPlayer.src !== roomState.question.previewUrl) {
@@ -272,6 +284,7 @@ function renderEndgame(container, roomState) {
   container.classList.toggle("hidden", !isFinished);
 
   if (!isFinished) {
+    clearEndgameView();
     return;
   }
 
@@ -386,6 +399,66 @@ function renderEndgame(container, roomState) {
   }
 }
 
+function renderSidebarLeaderboard(roomState) {
+  if (!roomState.players.length) {
+    return `<div class="leaderboard-item"><span>No players yet</span><strong>0</strong></div>`;
+  }
+
+  if (roomState.phase === "lobby") {
+    return roomState.players
+      .map(
+        (player) => `
+          <div class="leaderboard-item">
+            <div>
+              <strong>${player.name}</strong>
+              <span>Ready for the next game</span>
+            </div>
+            <strong>0</strong>
+          </div>
+        `
+      )
+      .join("");
+  }
+
+  return roomState.players
+    .map(
+      (player, index) => `
+        <div class="leaderboard-item">
+          <div>
+            <strong>${index + 1}. ${player.name}</strong>
+            <span>${player.hasAnswered ? "Locked in" : "Waiting"}</span>
+          </div>
+          <strong>${player.score}</strong>
+        </div>
+      `
+    )
+    .join("");
+}
+
+function clearEndgameView() {
+  const celebrationBanner = document.querySelector("#celebration-banner");
+  const podium = document.querySelector("#podium");
+  const myResults = document.querySelector("#my-results");
+  const fullLeaderboard = document.querySelector("#full-leaderboard");
+  const postGameActions = document.querySelector("#post-game-actions");
+
+  if (celebrationBanner) {
+    celebrationBanner.innerHTML = "";
+  }
+  if (podium) {
+    podium.innerHTML = "";
+  }
+  if (myResults) {
+    myResults.innerHTML = "";
+  }
+  if (fullLeaderboard) {
+    fullLeaderboard.innerHTML = "";
+  }
+  if (postGameActions) {
+    postGameActions.innerHTML = "";
+  }
+}
+
 async function handleCreateRoom(event) {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
@@ -396,6 +469,7 @@ async function handleCreateRoom(event) {
       body: JSON.stringify({
         hostName: form.get("hostName").trim(),
         genre: form.get("genre"),
+        decade: form.get("decade"),
         roundCount: Number(form.get("roundCount")),
         roundTime: Number(form.get("roundTime")),
       }),
@@ -692,9 +766,10 @@ function getPromptTitle(roomState) {
 
 function getPromptCopy(roomState) {
   if (roomState.phase === "lobby") {
+    const filterNotice = roomState.filterNotice ? ` ${roomState.filterNotice}` : "";
     return state.session.role === "host"
-      ? "Start when everyone is in the room."
-      : "You are in. The host will begin shortly.";
+      ? `Start when everyone is in the room.${filterNotice}`
+      : `You are in. The host will begin shortly.${filterNotice}`;
   }
   if (roomState.phase === "round") {
     return state.session.role === "player"
@@ -717,9 +792,10 @@ function getPromptCopy(roomState) {
 
 function getFeedbackMessage(roomState) {
   if (roomState.phase === "lobby") {
-    return state.session.role === "host"
+    const baseMessage = state.session.role === "host"
       ? "Share the room code and wait for at least one player."
       : "Joined successfully. Waiting for the host.";
+    return roomState.filterNotice ? `${baseMessage} ${roomState.filterNotice}` : baseMessage;
   }
   if (roomState.phase === "round") {
     if (state.session.role === "host") {
